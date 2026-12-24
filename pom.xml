@@ -21,6 +21,8 @@
         <java.version>21</java.version>
         <springdoc.version>2.8.8</springdoc.version>
         <jacoco.version>0.8.13</jacoco.version>
+        <!-- 1.21.4+ speaks the Docker API version that Docker Engine 29 (current GitHub runners) requires -->
+        <testcontainers.version>1.21.4</testcontainers.version>
     </properties>
 
     <dependencies>

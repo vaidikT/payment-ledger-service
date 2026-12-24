@@ -16,7 +16,14 @@ jobs:
           java-version: '21'
           cache: maven
       - name: Build and test (unit + Testcontainers integration tests)
-        run: mvn -B verify
+        run: |
+          set -o pipefail
+          mvn -B verify 2>&1 | tee build.log
+      - name: Report build errors as annotations
+        if: failure()
+        run: |
+          grep -E '^\[ERROR\]' build.log | grep -v -E 'Re-run Maven|^\[ERROR\] *$|-> \[Help' | head -10 \
+            | while IFS= read -r line; do echo "::error title=Maven::${line}"; done
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@v4
@@ -30,7 +37,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Start the stack with Docker Compose
-        run: docker compose up -d --build --wait postgres kafka && docker compose up -d --build ledger
+        run: |
+          set -o pipefail
+          { docker compose up -d --build --wait postgres kafka && docker compose up -d --build ledger; } 2>&1 | tee compose.log
       - name: Smoke test the running service
         run: |
           for i in $(seq 1 60); do
@@ -49,7 +58,13 @@ jobs:
           curl -fs 'localhost:8080/api/v1/ledger/reconciliation?currency=INR' | jq -e '.balanced == true'
       - name: Show logs on failure
         if: failure()
-        run: docker compose logs ledger
+        run: |
+          docker compose ps -a
+          [ -f compose.log ] && echo "::error title=compose up::$(tail -15 compose.log | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')"
+          for service in kafka postgres ledger; do
+            logs=$(docker compose logs --no-color --tail 25 "$service" 2>&1 | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')
+            echo "::error title=${service} logs::${logs}"
+          done
       - name: Stop the stack
         if: always()
         run: docker compose down -v
