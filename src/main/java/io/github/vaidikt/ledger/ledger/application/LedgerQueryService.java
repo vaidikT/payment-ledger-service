@@ -1,6 +1,7 @@
 package io.github.vaidikt.ledger.ledger.application;
 
 import java.util.Currency;
+import java.util.List;
 import java.util.UUID;
 
 import io.github.vaidikt.ledger.account.application.AccountService;
@@ -29,6 +30,11 @@ public class LedgerQueryService {
     public Page<LedgerEntry> statement(UUID accountId, Pageable pageable) {
         accountService.get(accountId); // 404 for an unknown account instead of an empty page
         return entries.findByAccountId(accountId, pageable);
+    }
+
+    /** The debit and credit written for one transfer. */
+    public List<LedgerEntry> entriesForTransfer(UUID transferId) {
+        return entries.findByTransferId(transferId);
     }
 
     /** Compares the cached balance on the account with the balance rebuilt from its entries. */

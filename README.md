@@ -3,19 +3,49 @@
 A double-entry payment ledger built with **Java 21** and **Spring Boot 3**.
 Every money movement writes one DEBIT and one CREDIT entry, so balances always add up.
 
-> 🚧 Work in progress: accounts and the double-entry ledger are done; transfers come next.
+> 🚧 Work in progress: the core is complete; integration tests and Docker Compose come next.
 
 ## Features
 
 - [x] Accounts in multiple currencies, with a settlement account per currency
 - [x] Double-entry posting: every movement is one DEBIT plus one equal CREDIT, append-only
+- [x] Deposits, transfers and reversals
+- [x] **Idempotency keys** on every write endpoint so clients can retry safely
+- [x] Deadlock-free pessimistic locking for concurrent transfers
+- [x] **Transactional outbox** publishing transfer events to **Kafka**
 - [x] Reconciliation endpoints that prove the ledger adds up to zero
 - [x] RFC 7807 error responses with stable error codes, OpenAPI docs, Prometheus metrics
-- [ ] Deposits, transfers and reversals
-- [ ] **Idempotency keys** on every write endpoint so clients can retry safely
-- [ ] Deadlock-free pessimistic locking for concurrent transfers
-- [ ] **Transactional outbox** publishing transfer events to **Kafka**
 - [ ] Integration tests with **Testcontainers** (PostgreSQL + Kafka), Docker Compose
+
+## What happens in one transfer
+
+Everything below runs in **one database transaction**: it all commits, or none of it does.
+
+```
+POST /api/v1/transfers   (Idempotency-Key: 7f3c…)
+  1. Seen this key before?  same body → return the stored result (200, Idempotent-Replayed: true)
+                            different body → 422 IDEMPOTENCY_KEY_REUSED
+  2. Lock both accounts     SELECT … FOR UPDATE, always in ascending id order → no deadlocks
+  3. Insert transfer + key  key is flushed now, so a racing duplicate fails before money moves
+  4. Post the ledger        DEBIT source, CREDIT destination, update cached balances
+  5. Append outbox event    same transaction; the relay publishes it to Kafka afterwards
+```
+
+## Design decisions
+
+- **Idempotency.** Each write stores a SHA-256 fingerprint of the request next to its key, so a real retry
+  gets the original answer and an accidental key reuse is rejected instead of silently returning the
+  wrong transfer.
+- **Locking.** Pessimistic row locks taken in a fixed order (by account id) make concurrent transfers
+  safe without deadlocks. `@Version` on accounts is a second safety net.
+- **Transactional outbox.** Sending to Kafka inside the business transaction could lose messages or
+  publish ones that were rolled back. Instead the event is written to `outbox_events` in the same
+  transaction, and `OutboxRelay` publishes it. Several instances can run the relay at once
+  (`FOR UPDATE SKIP LOCKED`). Delivery is at-least-once, so consumers deduplicate on the `eventId` header.
+- **Reversals, not edits.** A mistake is fixed by a new `REVERSAL` transfer that moves the money back.
+  The original transfer is marked `REVERSED`, and its ledger entries are never touched.
+- **Known trade-off.** Every deposit in a currency locks that currency's settlement account, so deposits
+  in one currency are serialised. Fine at this scale; a high-volume system would shard settlement accounts.
 
 ## How the ledger stays correct
 
@@ -25,6 +55,8 @@ Every money movement writes one DEBIT and one CREDIT entry, so balances always a
 | Customer accounts can never go below zero | `Account.debit()` **and** a database `CHECK` constraint |
 | Ledger entries are never changed or deleted | `@Immutable` entity, no setters |
 | Posting only happens inside the caller's transaction | `@Transactional(propagation = MANDATORY)` |
+| A transfer can be reversed at most once | Row lock on the transfer **and** a unique index on `reversal_of` |
+| A retried request never moves money twice | Idempotency-Key primary key in `idempotency_keys` |
 | All entries in a currency sum to zero | `GET /api/v1/ledger/reconciliation` |
 | An account's cached balance equals its entries | `GET /api/v1/accounts/{id}/reconciliation` |
 
@@ -40,6 +72,22 @@ Every money movement writes one DEBIT and one CREDIT entry, so balances always a
 | `GET` | `/api/v1/accounts/{id}/entries` | Account statement (paged ledger entries) |
 | `GET` | `/api/v1/accounts/{id}/reconciliation` | Cached balance vs. ledger balance |
 | `GET` | `/api/v1/ledger/reconciliation?currency=INR` | Zero-sum check for a currency |
+| `POST` | `/api/v1/deposits` | Deposit into an account (needs `Idempotency-Key`) |
+| `POST` | `/api/v1/transfers` | Transfer between accounts (needs `Idempotency-Key`) |
+| `POST` | `/api/v1/transfers/{id}/reversal` | Reverse a deposit or transfer (needs `Idempotency-Key`) |
+| `GET` | `/api/v1/transfers/{id}` | A transfer with its debit and credit entries |
+
+Example:
+
+```bash
+curl -X POST localhost:8080/api/v1/transfers \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: 5d1b4c2e-transfer-001' \
+  -d '{"sourceAccountId":"…","destinationAccountId":"…","amount":"499.99","currency":"INR","reference":"Dinner split"}'
+```
+
+Events are published to the `ledger.transfers` Kafka topic (`DepositCompleted`, `TransferCompleted`,
+`TransferReversed`), keyed by transfer id, with `eventId` and `eventType` headers.
 
 Full interactive docs at `/swagger-ui.html` once the service is running.
 

@@ -69,6 +69,11 @@ public class Account extends AssignedIdEntity {
         return new Account(id, ownerName, currency, AccountType.CUSTOMER, now);
     }
 
+    /** Settlement accounts are normally created by a Flyway migration; this factory exists for tests. */
+    public static Account openSystemAccount(UUID id, String ownerName, Currency currency, Instant now) {
+        return new Account(id, ownerName, currency, AccountType.SYSTEM, now);
+    }
+
     /** Adds money to the account. */
     public void credit(Money amount) {
         requirePositiveAmountInAccountCurrency(amount);

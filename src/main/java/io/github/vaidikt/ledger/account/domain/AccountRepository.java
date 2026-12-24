@@ -18,6 +18,13 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
     boolean existsByTypeAndCurrency(AccountType type, String currency);
 
     /**
+     * Only the id, not the entity: money-moving code must load accounts through
+     * {@link #findAllByIdForUpdate}, never from an earlier unlocked read that could be stale.
+     */
+    @Query("select a.id from Account a where a.type = :type and a.currency = :currency")
+    Optional<UUID> findIdByTypeAndCurrency(@Param("type") AccountType type, @Param("currency") String currency);
+
+    /**
      * Locks the given accounts with {@code SELECT ... FOR UPDATE}, always in id order.
      * <p>
      * Taking locks in one global order means two transfers between the same pair of accounts
