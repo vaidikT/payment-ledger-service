@@ -14,6 +14,7 @@ public enum ErrorCode {
     UNSUPPORTED_CURRENCY(HttpStatus.UNPROCESSABLE_ENTITY, "Currency not supported"),
     CURRENCY_MISMATCH(HttpStatus.UNPROCESSABLE_ENTITY, "Currency mismatch"),
     ACCOUNT_NOT_ACTIVE(HttpStatus.UNPROCESSABLE_ENTITY, "Account is not active"),
+    INVALID_ACCOUNT_STATE(HttpStatus.CONFLICT, "Account state does not allow this operation"),
     INSUFFICIENT_FUNDS(HttpStatus.UNPROCESSABLE_ENTITY, "Insufficient funds"),
     INVALID_TRANSFER(HttpStatus.UNPROCESSABLE_ENTITY, "Invalid transfer"),
     IDEMPOTENCY_KEY_REUSED(HttpStatus.UNPROCESSABLE_ENTITY, "Idempotency key reused with a different request"),
