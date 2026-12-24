@@ -1,9 +1,10 @@
 # Payment Ledger Service
 
+[![CI](https://github.com/vaidikT/payment-ledger-service/actions/workflows/ci.yml/badge.svg)](https://github.com/vaidikT/payment-ledger-service/actions/workflows/ci.yml)
+
 A double-entry payment ledger built with **Java 21** and **Spring Boot 3**.
 Every money movement writes one DEBIT and one CREDIT entry, so balances always add up.
-
-> 🚧 Work in progress: the core is complete; integration tests and Docker Compose come next.
+Retries are safe, concurrent transfers can't overdraw or deadlock, and every transfer is published to Kafka.
 
 ## Features
 
@@ -15,7 +16,41 @@ Every money movement writes one DEBIT and one CREDIT entry, so balances always a
 - [x] **Transactional outbox** publishing transfer events to **Kafka**
 - [x] Reconciliation endpoints that prove the ledger adds up to zero
 - [x] RFC 7807 error responses with stable error codes, OpenAPI docs, Prometheus metrics
-- [ ] Integration tests with **Testcontainers** (PostgreSQL + Kafka), Docker Compose
+- [x] Integration tests against real PostgreSQL and Kafka with **Testcontainers**
+- [x] One-command local stack with **Docker Compose**, smoke-tested in CI
+
+## Run it
+
+Needs Docker only:
+
+```bash
+docker compose up --build
+```
+
+This starts PostgreSQL, Kafka and the service. Open http://localhost:8080/swagger-ui.html.
+Kafka is reachable from your machine on `localhost:9094`.
+
+To run the service from your IDE instead, start only the dependencies and run `LedgerApplication`:
+
+```bash
+docker compose up -d postgres kafka
+KAFKA_BOOTSTRAP_SERVERS=localhost:9094 mvn spring-boot:run
+```
+
+## Tests
+
+```bash
+mvn verify
+```
+
+- **Unit tests** (`*Test`): domain rules, posting, idempotency and the outbox relay, with no infrastructure.
+- **Integration tests** (`*IT`): the full app over HTTP against real PostgreSQL and Kafka containers
+  (Testcontainers, needs Docker). They cover what mocks can't prove:
+  - 40 opposing transfers between two accounts at once finish with no deadlock and no money lost
+  - 10 concurrent withdrawals of 30 from a balance of 100: exactly 3 succeed, the account never goes negative
+  - the same `Idempotency-Key` sent 8 times at once creates exactly one deposit
+  - deposits and transfers arrive on the Kafka topic with the right key, headers and payload
+- **CI** runs both on every push, then starts the Docker Compose stack and smoke-tests the running service.
 
 ## What happens in one transfer
 
